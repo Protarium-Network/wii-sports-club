@@ -9,6 +9,9 @@ import (
 
 	nex "github.com/PretendoNetwork/nex-go/v2"
 	"github.com/PretendoNetwork/nex-go/v2/types"
+	common_globals "github.com/PretendoNetwork/nex-protocols-common-go/v2/globals"
+	notifications "github.com/PretendoNetwork/nex-protocols-go/v2/notifications"
+	notifications_types "github.com/PretendoNetwork/nex-protocols-go/v2/notifications/types"
 	service_item "github.com/PretendoNetwork/nex-protocols-go/v2/service-item/wii-sports-club"
 	si "github.com/PretendoNetwork/nex-protocols-go/v2/service-item/wii-sports-club/types"
 
@@ -81,6 +84,40 @@ func siReply(packet nex.PacketInterface, callID uint32, method uint32, write fun
 
 func nextRequestID() types.UInt32 { return types.NewUInt32(serviceItemRequestID.Add(1)) }
 
+// requestReply answers a *Request method with a fresh request ID and then sends
+// the ServiceItemRequestCompleted notification for it.
+func requestReply(packet nex.PacketInterface, callID uint32, method uint32) (*nex.RMCMessage, *nex.Error) {
+	id := nextRequestID()
+	notifyRequestCompleted(packet, id)
+	return siReply(packet, callID, method, func(out *nex.ByteStreamOut) { id.WriteTo(out) })
+}
+
+// notifyRequestCompleted tells the client that the request with this ID is done.
+// After a *Request reply the client waits for this notification (category 115,
+// Param1 = request ID) before it calls the matching *Response method. Without it
+// a real Wii U (system 5.5.5U, game v112) waited about a minute in
+// GetServiceItemRight and showed 106-0112. It is sent shortly after the reply so
+// the client already knows the request ID when it arrives.
+func notifyRequestCompleted(packet nex.PacketInterface, requestID types.UInt32) {
+	connection := packet.Sender()
+	endpoint, ok := connection.Endpoint().(*nex.PRUDPEndPoint)
+	if !ok {
+		return
+	}
+	pid := connection.PID()
+
+	event := notifications_types.NewNotificationEvent()
+	event.PIDSource = pid
+	event.Type = types.NewUInt32(notifications.BuildNotificationType(notifications.NotificationCategories.ServiceItemRequestCompleted, notifications.NotificationSubTypes.ServiceItemRequestCompleted.None))
+	event.Param1 = requestID
+	event.Param2 = types.NewUInt32(1)
+
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		common_globals.SendNotificationEvent(endpoint, event, []uint64{uint64(pid)})
+	}()
+}
+
 func registerServiceItem(endpoint *nex.PRUDPEndPoint) {
 	p := service_item.NewProtocol(endpoint)
 	endpoint.RegisterServiceProtocol(p)
@@ -92,7 +129,7 @@ func registerServiceItem(endpoint *nex.PRUDPEndPoint) {
 	}
 
 	p.HTTPGetRequest = func(err error, packet nex.PacketInterface, callID uint32, url si.ServiceItemHTTPGetParam) (*nex.RMCMessage, *nex.Error) {
-		return siReply(packet, callID, service_item.MethodHTTPGetRequest, func(out *nex.ByteStreamOut) { nextRequestID().WriteTo(out) })
+		return requestReply(packet, callID, service_item.MethodHTTPGetRequest)
 	}
 	p.HTTPGetResponse = func(err error, packet nex.PacketInterface, callID uint32, requestID types.UInt32) (*nex.RMCMessage, *nex.Error) {
 		return siReply(packet, callID, service_item.MethodHTTPGetResponse, func(out *nex.ByteStreamOut) {
@@ -103,7 +140,7 @@ func registerServiceItem(endpoint *nex.PRUDPEndPoint) {
 	}
 
 	p.PurchaseServiceItemRequest = func(err error, packet nex.PacketInterface, callID uint32, param si.ServiceItemPurchaseServiceItemParam) (*nex.RMCMessage, *nex.Error) {
-		return siReply(packet, callID, service_item.MethodPurchaseServiceItemRequest, func(out *nex.ByteStreamOut) { nextRequestID().WriteTo(out) })
+		return requestReply(packet, callID, service_item.MethodPurchaseServiceItemRequest)
 	}
 	p.PurchaseServiceItemResponse = func(err error, packet nex.PacketInterface, callID uint32, requestID types.UInt32) (*nex.RMCMessage, *nex.Error) {
 		return siReply(packet, callID, service_item.MethodPurchaseServiceItemResponse, func(out *nex.ByteStreamOut) {
@@ -115,7 +152,7 @@ func registerServiceItem(endpoint *nex.PRUDPEndPoint) {
 	}
 
 	p.ListServiceItemRequest = func(err error, packet nex.PacketInterface, callID uint32, param si.ServiceItemListServiceItemParam) (*nex.RMCMessage, *nex.Error) {
-		return siReply(packet, callID, service_item.MethodListServiceItemRequest, func(out *nex.ByteStreamOut) { nextRequestID().WriteTo(out) })
+		return requestReply(packet, callID, service_item.MethodListServiceItemRequest)
 	}
 	p.ListServiceItemResponse = func(err error, packet nex.PacketInterface, callID uint32, requestID types.UInt32) (*nex.RMCMessage, *nex.Error) {
 		return siReply(packet, callID, service_item.MethodListServiceItemResponse, func(out *nex.ByteStreamOut) {
@@ -130,7 +167,7 @@ func registerServiceItem(endpoint *nex.PRUDPEndPoint) {
 	}
 
 	p.GetBalanceRequest = func(err error, packet nex.PacketInterface, callID uint32, param si.ServiceItemGetBalanceParam) (*nex.RMCMessage, *nex.Error) {
-		return siReply(packet, callID, service_item.MethodGetBalanceRequest, func(out *nex.ByteStreamOut) { nextRequestID().WriteTo(out) })
+		return requestReply(packet, callID, service_item.MethodGetBalanceRequest)
 	}
 	p.GetBalanceResponse = func(err error, packet nex.PacketInterface, callID uint32, requestID types.UInt32) (*nex.RMCMessage, *nex.Error) {
 		return siReply(packet, callID, service_item.MethodGetBalanceResponse, func(out *nex.ByteStreamOut) {
@@ -143,7 +180,7 @@ func registerServiceItem(endpoint *nex.PRUDPEndPoint) {
 	}
 
 	p.GetPrepurchaseInfoRequest = func(err error, packet nex.PacketInterface, callID uint32, param si.ServiceItemGetPrepurchaseInfoParam) (*nex.RMCMessage, *nex.Error) {
-		return siReply(packet, callID, service_item.MethodGetPrepurchaseInfoRequest, func(out *nex.ByteStreamOut) { nextRequestID().WriteTo(out) })
+		return requestReply(packet, callID, service_item.MethodGetPrepurchaseInfoRequest)
 	}
 	p.GetPrepurchaseInfoResponse = func(err error, packet nex.PacketInterface, callID uint32, requestID types.UInt32) (*nex.RMCMessage, *nex.Error) {
 		return siReply(packet, callID, service_item.MethodGetPrepurchaseInfoResponse, func(out *nex.ByteStreamOut) {
@@ -206,6 +243,9 @@ func registerServiceItem(endpoint *nex.PRUDPEndPoint) {
 		rightRefIDsMu.Unlock()
 		fmt.Printf("[ServiceItem] GetServiceItemRight call#%d variant=%s pid=%d referenceId=%q titleId=%q requestId=%d\n",
 			n, variant, uint64(packet.Sender().PID()), string(param.ReferenceID), string(param.TitleID), uint32(id))
+		if variant != "struct" {
+			notifyRequestCompleted(packet, id)
+		}
 		return siReply(packet, callID, service_item.MethodGetServiceItemRightRequest, func(out *nex.ByteStreamOut) {
 			if variant == "struct" {
 				buildRight(packet, string(param.ReferenceID)).WriteTo(out)
@@ -227,7 +267,7 @@ func registerServiceItem(endpoint *nex.PRUDPEndPoint) {
 	}
 
 	p.GetPurchaseHistoryRequest = func(err error, packet nex.PacketInterface, callID uint32, param si.ServiceItemGetPurchaseHistoryParam) (*nex.RMCMessage, *nex.Error) {
-		return siReply(packet, callID, service_item.MethodGetPurchaseHistoryRequest, func(out *nex.ByteStreamOut) { nextRequestID().WriteTo(out) })
+		return requestReply(packet, callID, service_item.MethodGetPurchaseHistoryRequest)
 	}
 	p.GetPurchaseHistoryResponse = func(err error, packet nex.PacketInterface, callID uint32, requestID types.UInt32) (*nex.RMCMessage, *nex.Error) {
 		return siReply(packet, callID, service_item.MethodGetPurchaseHistoryResponse, func(out *nex.ByteStreamOut) {
