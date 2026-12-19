@@ -35,7 +35,7 @@ func convertStringList(list *nextypes.List[nextypes.String]) []string {
 	result := make([]string, len(*list))
 
 	for i, n := range *list {
-		result[i] = n.String()
+		result[i] = string(n)
 	}
 
 	return result

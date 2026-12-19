@@ -15,7 +15,11 @@ func (commonProtocol *CommonProtocol) postMetaBinary(err error, packet nex.Packe
 	// * unless those are just used to *update* a meta binary? Or maybe the DataID in
 	// * those methods is a pre-allocated DataID from the server? Needs more testing
 
-	if commonProtocol.InitializeObjectByPreparePostParam == nil {
+	initialize := commonProtocol.InitializeMetaBinary
+	if initialize == nil {
+		initialize = commonProtocol.InitializeObjectByPreparePostParam
+	}
+	if initialize == nil {
 		common_globals.Logger.Warning("InitializeObjectByPreparePostParam not defined")
 		return nil, nex.NewError(nex.ResultCodes.Core.NotImplemented, "change_error")
 	}
@@ -34,14 +38,14 @@ func (commonProtocol *CommonProtocol) postMetaBinary(err error, packet nex.Packe
 	endpoint := connection.Endpoint()
 
 	// TODO - Need to verify what param.PersistenceInitParam.DeleteLastObject really means. It's often set to true even when it wouldn't make sense
-	dataID, errCode := commonProtocol.InitializeObjectByPreparePostParam(connection.PID(), param)
+	dataID, errCode := initialize(connection.PID(), param)
 	if errCode != nil {
 		common_globals.Logger.Errorf("Error code on object init: %s", errCode.Error())
 		return nil, errCode
 	}
 
 	// TODO - Should this be moved to InitializeObjectByPreparePostParam?
-	for _ , ratingInitParamWithSlot := range param.RatingInitParams {
+	for _, ratingInitParamWithSlot := range param.RatingInitParams {
 		errCode = commonProtocol.InitializeObjectRatingWithSlot(dataID, ratingInitParamWithSlot)
 		if errCode != nil {
 			common_globals.Logger.Errorf("Error code on rating init: %s", errCode.Error())

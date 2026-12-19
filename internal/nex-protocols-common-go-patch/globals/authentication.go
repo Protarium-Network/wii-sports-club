@@ -22,19 +22,16 @@ func ValidatePretendoLoginData(pid types.PID, loginData types.DataHolder, aesKey
 	var tokenBase64 string
 
 	loginDataType := loginData.Object.DataObjectID().(types.String)
-	Logger.Infof("[LOGIN-DEBUG] loginDataType=%q raw object=%#v", loginDataType, loginData.Object)
 
 	switch loginDataType {
 	case "NintendoLoginData": // * Wii U
 		nintendoCreateAccountData := loginData.Object.Copy().(ticket_granting_types.NintendoLoginData)
 
 		tokenBase64 = string(nintendoCreateAccountData.Token)
-		Logger.Infof("[LOGIN-DEBUG] NintendoLoginData.Token=%q (len=%d)", tokenBase64, len(tokenBase64))
 	case "AccountExtraInfo": // * 3DS
 		accountExtraInfo := loginData.Object.Copy().(account_management_types.AccountExtraInfo)
 
 		tokenBase64 = string(accountExtraInfo.NEXToken)
-		Logger.Infof("[LOGIN-DEBUG] AccountExtraInfo.NEXToken=%q (len=%d)", tokenBase64, len(tokenBase64))
 		tokenBase64 = strings.Replace(tokenBase64, ".", "+", -1)
 		tokenBase64 = strings.Replace(tokenBase64, "-", "/", -1)
 		tokenBase64 = strings.Replace(tokenBase64, "*", "=", -1)
@@ -42,7 +39,6 @@ func ValidatePretendoLoginData(pid types.PID, loginData types.DataHolder, aesKey
 		authenticationInfo := loginData.Object.Copy().(ticket_granting_types.AuthenticationInfo)
 
 		tokenBase64 = string(authenticationInfo.Token)
-		Logger.Infof("[LOGIN-DEBUG] AuthenticationInfo.Token=%q (len=%d) NGSVersion=%v TokenType=%v", tokenBase64, len(tokenBase64), authenticationInfo.NGSVersion, authenticationInfo.TokenType)
 		tokenBase64 = strings.Replace(tokenBase64, ".", "+", -1)
 		tokenBase64 = strings.Replace(tokenBase64, "-", "/", -1)
 		tokenBase64 = strings.Replace(tokenBase64, "*", "=", -1)
@@ -68,7 +64,7 @@ func ValidatePretendoLoginData(pid types.PID, loginData types.DataHolder, aesKey
 	}
 
 	// Expire time is in milliseconds
-	expireTime := time.Unix(int64(decryptedToken.ExpireTime / 1000), 0)
+	expireTime := time.Unix(int64(decryptedToken.ExpireTime/1000), 0)
 
 	if expireTime.Before(time.Now()) {
 		return nex.NewError(nex.ResultCodes.Authentication.TokenExpired, "Token expired")
@@ -110,7 +106,7 @@ func DecryptToken(encryptedToken []byte, aesKey []byte) (*NEXToken, *nex.Error) 
 	expectedChecksum := binary.BigEndian.Uint32(encryptedToken[0:4])
 	encryptedBody := encryptedToken[4:]
 
-	if len(encryptedBody) % aes.BlockSize != 0 {
+	if len(encryptedBody)%aes.BlockSize != 0 {
 		return nil, nex.NewError(nex.ResultCodes.Authentication.ValidationFailed, fmt.Sprintf("Encrypted body has invalid size %d", len(encryptedBody)))
 	}
 

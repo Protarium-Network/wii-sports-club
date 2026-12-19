@@ -43,7 +43,7 @@ func StartAuthenticationServer() {
 	// AuthenticationInfo.Data (confirmed on Trine 2 / Sochi 2014), so leave
 	// UseStructureHeader at the library default (false). If a Wii Sports Club
 	// LoginEx shows "Structure content length longer than data size", set it
-	// true on both endpoints; the raw-parameter dump below is there to tell.
+	// true on both endpoints.
 
 	AuthenticationEndpoint.OnData(func(packet nex.PacketInterface) {
 		request := packet.RMCMessage()
@@ -52,12 +52,6 @@ func StartAuthenticationServer() {
 		}
 		pid := uint64(packet.Sender().PID())
 		fmt.Printf("[WiiSportsClub Auth] PID=%d protocol=0x%02X method=0x%02X\n", pid, request.ProtocolID, request.MethodID)
-		// One-off wire-format diagnostic: dump the raw RMC parameter bytes
-		// for LoginEx so the AuthenticationInfo layout can be confirmed by
-		// hand against a real capture instead of guessing.
-		if request.ProtocolID == 0x0A && request.MethodID == 0x02 {
-			fmt.Printf("[WiiSportsClub Auth] RAW LoginEx params (%d bytes): %x\n", len(request.Parameters), request.Parameters)
-		}
 	})
 
 	registerAuthenticationServerProtocols()
@@ -94,5 +88,7 @@ func registerAuthenticationServerProtocols() {
 	commonTicketGrantingProtocol.ValidateLoginData = globals.ValidateLoginData
 	commonTicketGrantingProtocol.SecureStationURL = secureStationURL
 	commonTicketGrantingProtocol.BuildName = types.NewString("")
+	// The v112 client initializes the clock used by timed play from login.
+	commonTicketGrantingProtocol.IncludeLoginServerTime = true
 	commonTicketGrantingProtocol.SecureServerAccount = globals.SecureServerAccount
 }

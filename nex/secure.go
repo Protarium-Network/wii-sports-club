@@ -20,6 +20,7 @@ import (
 	common_secure "github.com/PretendoNetwork/nex-protocols-common-go/v2/secure-connection"
 	common_utility "github.com/PretendoNetwork/nex-protocols-common-go/v2/utility"
 	datastore "github.com/PretendoNetwork/nex-protocols-go/v2/datastore"
+	datastore_types "github.com/PretendoNetwork/nex-protocols-go/v2/datastore/types"
 	matchmaking "github.com/PretendoNetwork/nex-protocols-go/v2/match-making"
 	matchmaking_ext "github.com/PretendoNetwork/nex-protocols-go/v2/match-making-ext"
 	matchmaking_types "github.com/PretendoNetwork/nex-protocols-go/v2/match-making/types"
@@ -75,11 +76,18 @@ func StartSecureServer() {
 			return
 		}
 		pid := uint64(packet.Sender().PID())
-		fmt.Printf("[WiiSportsClub Secure] PID=%d protocol=0x%02X method=0x%02X\n", pid, request.ProtocolID, request.MethodID)
+		transport := packet.(nex.PRUDPPacketInterface)
+		if !request.IsRequest {
+			fmt.Printf("[WiiSportsClub Secure] source=%s PID=%d protocol=0x%02X reply call=%d success=%t result=0x%08X substream=%d seq=%d\n",
+				packet.Sender().Address(), pid, request.ProtocolID, request.CallID, request.IsSuccess, request.ErrorCode, transport.SubstreamID(), transport.SequenceID())
+			return
+		}
+		fmt.Printf("[WiiSportsClub Secure] source=%s PID=%d protocol=0x%02X method=0x%02X call=%d substream=%d seq=%d\n",
+			packet.Sender().Address(), pid, request.ProtocolID, request.MethodID, request.CallID, transport.SubstreamID(), transport.SequenceID())
 	})
 
 	SecureEndpoint.OnConnectionEnded(func(connection *nex.PRUDPConnection) {
-		fmt.Printf("[WiiSportsClub Secure] PID=%d disconnected\n", uint64(connection.PID()))
+		fmt.Printf("[WiiSportsClub Secure] source=%s PID=%d disconnected\n", connection.Address(), uint64(connection.PID()))
 	})
 
 	// Wii Sports Club's online play (friend and random matches) goes through
@@ -135,6 +143,11 @@ func registerSecureServerProtocols() {
 	datastoreCommon := common_datastore.NewCommonProtocol(datastoreProtocol)
 	datastoreCommon.GetObjectInfosByDataStoreSearchParam = database.GetObjectInfosByDataStoreSearchParam
 	datastoreCommon.InitializeObjectByPreparePostParam = database.InitializeObjectByPreparePostParam
+	datastoreCommon.InitializeMetaBinary = database.InitializeMetaBinary
+	datastoreCommon.OnAfterPostMetaBinary = func(_ nex.PacketInterface, param datastore_types.DataStorePreparePostParam) {
+		fmt.Printf("[DataStore] PostMetaBinary type=%d slot=%d tags=%v metadata_bytes=%d\n",
+			param.DataType, param.PersistenceInitParam.PersistenceSlotID, param.Tags, len(param.MetaBinary))
+	}
 	datastoreCommon.InitializeObjectRatingWithSlot = database.InitializeObjectRatingWithSlot
 	datastoreCommon.GetObjectInfoByDataID = database.GetObjectInfoByDataID
 	datastoreCommon.UpdateObjectPeriodByDataIDWithPassword = database.UpdateObjectPeriodByDataIDWithPassword
@@ -149,6 +162,7 @@ func registerSecureServerProtocols() {
 	datastoreCommon.GetObjectSizeByDataID = database.GetObjectSizeByDataID
 	datastoreCommon.UpdateObjectUploadCompletedByDataID = database.UpdateObjectUploadCompletedByDataID
 	datastoreCommon.DeleteObjectByDataID = database.DeleteObjectByDataID
+	database.LocalClubFixtures = os.Getenv("WSC_CLUB_FIXTURES") == "1"
 
 	// DataStore::PreparePostObject (score-upload attachment) needs an
 	// S3-compatible presigned-URL backend. Point PN_S3_ENDPOINT at any

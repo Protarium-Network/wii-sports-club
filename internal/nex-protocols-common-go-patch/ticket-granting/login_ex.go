@@ -62,7 +62,7 @@ func (commonProtocol *CommonProtocol) loginEx(err error, packet nex.PacketInterf
 		pConnectionData.StationURLSpecialProtocols = commonProtocol.StationURLSpecialProtocols
 		pConnectionData.Time = types.NewDateTime(0).Now()
 
-		if endpoint.LibraryVersions().Main.GreaterOrEqual("v3.5.0") {
+		if commonProtocol.IncludeLoginServerTime || endpoint.LibraryVersions().Main.GreaterOrEqual("v3.5.0") {
 			pConnectionData.StructureVersion = 1
 		}
 	}
