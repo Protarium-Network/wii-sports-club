@@ -10,6 +10,14 @@ import (
 )
 
 func InitializeObjectByPreparePostParam(ownerPID types.PID, param datastore_types.DataStorePreparePostParam) (uint64, *nex.Error) {
+	return initializeDataStoreObject(ownerPID, param, false)
+}
+
+func InitializeMetaBinary(ownerPID types.PID, param datastore_types.DataStorePreparePostParam) (uint64, *nex.Error) {
+	return initializeDataStoreObject(ownerPID, param, true)
+}
+
+func initializeDataStoreObject(ownerPID types.PID, param datastore_types.DataStorePreparePostParam, uploadCompleted bool) (uint64, *nex.Error) {
 	// we still need to figure this out
 	// globals.Logger.Info(param.FormatToString(1))
 	now := time.Now()
@@ -43,7 +51,7 @@ func InitializeObjectByPreparePostParam(ownerPID types.PID, param datastore_type
 		VALUES (
 		$1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21) RETURNING data_id
 	`,
-		false,
+		uploadCompleted,
 		false,
 		ownerPID,
 		param.Size,

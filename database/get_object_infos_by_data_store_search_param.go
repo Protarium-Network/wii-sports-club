@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strconv"
 
 	"github.com/PretendoNetwork/nex-go/v2"
 	"github.com/PretendoNetwork/nex-go/v2/types"
@@ -22,12 +23,12 @@ func GetObjectInfosByDataStoreSearchParam(param datastore_types.DataStoreSearchP
 	for _, dataType := range param.DataTypes {
 		dataTypes = append(dataTypes, int32(dataType))
 	}
-	tags := make([]string, 0, len(param.Tags))
+	tags := make([]string, 0, 2*len(param.Tags))
 	for _, tag := range param.Tags {
-		tags = append(tags, string(tag))
-	}
-	for _, tag := range tags {
-		ensureClubObject(tag)
+		value := string(tag)
+		// Older writes stored the NEX debug representation, including quotes.
+		tags = append(tags, value, strconv.Quote(value))
+		ensureClubObject(value)
 	}
 	ownerIDs := make([]int64, 0, len(param.OwnerIDs))
 	for _, owner := range param.OwnerIDs {
@@ -75,6 +76,13 @@ func GetObjectInfosByDataStoreSearchParam(param datastore_types.DataStoreSearchP
 	if err != nil {
 		fmt.Printf("[SearchObject] parse error: %s\n", err.Error())
 		return nil, 0, nil
+	}
+	if param.ResultOption&0x4 != 0 {
+		for i := range results {
+			if size := LocalClubFixtureSize(results[i]); size != 0 {
+				results[i].MetaBinary = types.NewQBuffer(make([]byte, size))
+			}
+		}
 	}
 
 	return results, uint32(len(results)), nil

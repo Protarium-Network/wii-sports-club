@@ -33,6 +33,7 @@ type CommonProtocol struct {
 	S3GetRequestHeaders                          func() ([]datastore_types.DataStoreKeyValue, *nex.Error)
 	S3PostRequestHeaders                         func() ([]datastore_types.DataStoreKeyValue, *nex.Error)
 	InitializeObjectByPreparePostParam           func(ownerPID types.PID, param datastore_types.DataStorePreparePostParam) (uint64, *nex.Error)
+	InitializeMetaBinary                         func(ownerPID types.PID, param datastore_types.DataStorePreparePostParam) (uint64, *nex.Error)
 	InitializeObjectRatingWithSlot               func(dataID uint64, param datastore_types.DataStoreRatingInitParamWithSlot) *nex.Error
 	RateObjectWithPassword                       func(dataID types.UInt64, slot types.UInt8, ratingValue types.Int32, accessPassword types.UInt64) (datastore_types.DataStoreRatingInfo, *nex.Error)
 	DeleteObjectByDataIDWithPassword             func(dataID types.UInt64, password types.UInt64) *nex.Error

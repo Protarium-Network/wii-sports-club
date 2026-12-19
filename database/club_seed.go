@@ -5,8 +5,11 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"strings"
+	"sync"
 	"time"
 
+	datastore_types "github.com/PretendoNetwork/nex-protocols-go/v2/datastore/types"
 	"github.com/minio/minio-go/v7"
 )
 
@@ -24,7 +27,25 @@ import (
 // Real content is not known yet, so objects are created lazily on first
 // SearchObject with an all-zero body of the right size; that is enough for
 // the game to consider the club data present.
-var clubTagRe = regexp.MustCompile(`^[a-z]{2}_(base_rank|[0-9]{3}_(ave|vs_record))$`)
+var clubTagRe = regexp.MustCompile(`^(?:eu|us|jp)_(base_rank|[0-9]{3}_(ave|vs_record))$`)
+var clubSeedMu sync.Mutex
+
+// LocalClubFixtures enables deterministic club records in search results.
+var LocalClubFixtures bool
+
+const localClubFixturePrefix = "lan-fixture:"
+
+func LocalClubFixtureSize(object datastore_types.DataStoreMetaInfo) int {
+	tag, fixture := strings.CutPrefix(string(object.Name), localClubFixturePrefix)
+	if !LocalClubFixtures || object.OwnerID != 0 || !fixture {
+		return 0
+	}
+	size := clubObjectSize(tag)
+	if size != int(object.Size) {
+		return 0
+	}
+	return size
+}
 
 func clubObjectSize(tag string) int {
 	m := clubTagRe.FindStringSubmatch(tag)
@@ -52,14 +73,28 @@ var (
 // means the search answers "no results" like before.
 func ensureClubObject(tag string) {
 	size := clubObjectSize(tag)
-	if size == 0 || MinIOClient == nil {
+	if size == 0 || (MinIOClient == nil && !LocalClubFixtures) {
 		return
 	}
+	clubSeedMu.Lock()
+	defer clubSeedMu.Unlock()
 	var exists bool
 	if err := Postgres.QueryRow(`SELECT EXISTS(SELECT 1 FROM datastore.objects WHERE deleted = false AND $1 = ANY(tags))`, tag).Scan(&exists); err != nil || exists {
 		return
 	}
 	now := time.Now()
+	if LocalClubFixtures {
+		_, err := Postgres.Exec(`
+			INSERT INTO datastore.objects (upload_completed, deleted, owner, size, name, data_type, meta_binary,
+				permission, permission_recipients, delete_permission, delete_permission_recipients, flag, period,
+				refer_data_id, tags, persistence_slot_id, extra_data, access_password, update_password, creation_date, update_date)
+			VALUES (true, false, 0, $1, $3, 0, ''::bytea, 0, '{}', 3, '{}', 0, 65535, 0, ARRAY[$2]::text[], 0, '{}', 0, 0, $4, $4)`,
+			size, tag, localClubFixturePrefix+tag, now)
+		if err != nil {
+			fmt.Printf("[ClubSeed] insert %s: %v\n", tag, err)
+		}
+		return
+	}
 	var dataID int64
 	err := Postgres.QueryRow(`
 		INSERT INTO datastore.objects (upload_completed, deleted, owner, size, name, data_type, meta_binary,

@@ -2,13 +2,14 @@ package nex
 
 import (
 	"fmt"
-	"os"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	nex "github.com/PretendoNetwork/nex-go/v2"
 	"github.com/PretendoNetwork/nex-go/v2/types"
+	common_globals "github.com/PretendoNetwork/nex-protocols-common-go/v2/globals"
+	notifications "github.com/PretendoNetwork/nex-protocols-go/v2/notifications/types"
 	service_item "github.com/PretendoNetwork/nex-protocols-go/v2/service-item/wii-sports-club"
 	si "github.com/PretendoNetwork/nex-protocols-go/v2/service-item/wii-sports-club/types"
 
@@ -36,10 +37,10 @@ const (
 	ticketLifetime          = 24 * time.Hour
 )
 
-var (
-	rightRefIDs   = map[uint32]string{}
-	rightRefIDsMu sync.Mutex
-)
+type rightRequest struct {
+	connection  *nex.PRUDPConnection
+	referenceID string
+}
 
 func eshopOK() si.ServiceItemEShopResponse {
 	r := si.NewServiceItemEShopResponse()
@@ -154,14 +155,61 @@ func registerServiceItem(endpoint *nex.PRUDPEndPoint) {
 		})
 	}
 
-	// The one that matters: always grant a valid paid-24h-ticket right.
-	//
-	// Console evidence (2026-10-11): a console that needs the right sends
-	// GetServiceItemRightRequest (0x0C) and then NEVER polls ...Response (0x0D);
-	// it blocks the whole login for exactly 60 s and moves on without a ticket.
-	// What the client really waits for is not known, so the Request reply is
-	// varied per call (PN_WIISPORTSCLUB_SI_VARIANT, default "auto" rotates) and
-	// each outcome is logged with the delay before the client's next call.
+	// The binary waits for NotificationEvent category 115, subtype 0,
+	// before it calls the response method (S_PLUS1.rpx 0x025e8c3c).
+	const rightReadyEvent = 115000
+	var mu sync.Mutex
+	pending := map[types.UInt32]rightRequest{}
+	type incomingRequest struct {
+		connection *nex.PRUDPConnection
+		callID     uint32
+	}
+	ready := map[incomingRequest]types.UInt32{}
+	endpoint.OnConnectionEnded(func(connection *nex.PRUDPConnection) {
+		mu.Lock()
+		defer mu.Unlock()
+		for id, request := range pending {
+			if request.connection == connection {
+				delete(pending, id)
+			}
+		}
+	})
+	endpoint.OnData(func(packet nex.PacketInterface) {
+		message := packet.RMCMessage()
+		if message == nil || !message.IsRequest || message.ProtocolID != service_item.ProtocolID ||
+			message.MethodID != service_item.MethodGetServiceItemRightRequest {
+			return
+		}
+		connection := packet.Sender().(*nex.PRUDPConnection)
+		key := incomingRequest{connection, message.CallID}
+		mu.Lock()
+		id, ok := ready[key]
+		delete(ready, key)
+		mu.Unlock()
+		if !ok {
+			return
+		}
+		// The game installs its listener when it processes the ID reply.
+		// Sending in the same burst can deliver the event before that job runs.
+		time.AfterFunc(500*time.Millisecond, func() {
+			connection.Lock()
+			defer connection.Unlock()
+			mu.Lock()
+			_, active := pending[id]
+			mu.Unlock()
+			if !active || connection.ConnectionState != nex.StateConnected {
+				return
+			}
+			event := notifications.NewNotificationEvent()
+			event.Type = rightReadyEvent
+			event.Param1 = id
+			// The v112 client copies the notification into the rights job and
+			// checks Param2 before asking for the result. Zero reports an
+			// eShop HTTP failure. The local lookup completed successfully.
+			event.Param2 = 200
+			common_globals.SendNotificationToConnection(endpoint, event, connection)
+		})
+	})
 	buildRight := func(packet nex.PacketInterface, ref string) si.ServiceItemGetServiceItemRightResponse {
 		deadline := uint32(time.Now().Add(ticketLifetime).Unix())
 		limitation := si.NewServiceItemLimitation()
@@ -187,42 +235,43 @@ func registerServiceItem(endpoint *nex.PRUDPEndPoint) {
 		r.NullableRightInfos = append(r.NullableRightInfos, infos)
 		return r
 	}
-	var rightCalls atomic.Uint32
 	p.GetServiceItemRightRequest = func(err error, packet nex.PacketInterface, callID uint32, param si.ServiceItemGetServiceItemRightParam) (*nex.RMCMessage, *nex.Error) {
-		n := rightCalls.Add(1)
-		variant := os.Getenv("PN_WIISPORTSCLUB_SI_VARIANT")
-		if variant == "" || variant == "auto" {
-			variant = [...]string{"id1", "id0", "struct", "bigid"}[(n-1)%4]
+		if err != nil {
+			fmt.Printf("[ServiceItem] GetServiceItemRight decode failed peer=%s call=%d: %v\n", packet.Sender().Address(), callID, err)
+			return nil, nex.NewError(nex.ResultCodes.Core.InvalidArgument, "invalid GetServiceItemRight parameters")
 		}
 		id := nextRequestID()
-		switch variant {
-		case "id0":
-			id = types.NewUInt32(0)
-		case "bigid":
-			id = types.NewUInt32(0x10000000 + uint32(id))
-		}
-		rightRefIDsMu.Lock()
-		rightRefIDs[uint32(id)] = string(param.ReferenceID)
-		rightRefIDsMu.Unlock()
-		fmt.Printf("[ServiceItem] GetServiceItemRight call#%d variant=%s pid=%d referenceId=%q titleId=%q requestId=%d\n",
-			n, variant, uint64(packet.Sender().PID()), string(param.ReferenceID), string(param.TitleID), uint32(id))
+		connection := packet.Sender().(*nex.PRUDPConnection)
+		mu.Lock()
+		pending[id] = rightRequest{connection, string(param.ReferenceID)}
+		ready[incomingRequest{connection, callID}] = id
+		mu.Unlock()
+		fmt.Printf("[ServiceItem] GetServiceItemRight peer=%s call=%d requestId=%d\n", connection.Address(), callID, id)
 		return siReply(packet, callID, service_item.MethodGetServiceItemRightRequest, func(out *nex.ByteStreamOut) {
-			if variant == "struct" {
-				buildRight(packet, string(param.ReferenceID)).WriteTo(out)
-				return
-			}
 			id.WriteTo(out)
 		})
 	}
+
 	p.GetServiceItemRightResponse = func(err error, packet nex.PacketInterface, callID uint32, requestID types.UInt32) (*nex.RMCMessage, *nex.Error) {
-		rightRefIDsMu.Lock()
-		ref := rightRefIDs[uint32(requestID)]
-		delete(rightRefIDs, uint32(requestID))
-		rightRefIDsMu.Unlock()
-		fmt.Printf("[ServiceItem] GetServiceItemRightResponse (poll) pid=%d requestId=%d referenceId=%q\n",
-			uint64(packet.Sender().PID()), uint32(requestID), ref)
+		if err != nil {
+			fmt.Printf("[ServiceItem] GetServiceItemRightResponse decode failed peer=%s call=%d: %v\n", packet.Sender().Address(), callID, err)
+			return nil, nex.NewError(nex.ResultCodes.Core.InvalidArgument, "invalid ServiceItem request ID")
+		}
+		mu.Lock()
+		request, ok := pending[requestID]
+		if ok && request.connection == packet.Sender() {
+			delete(pending, requestID)
+		} else {
+			ok = false
+		}
+		mu.Unlock()
+		if !ok {
+			return nil, nex.NewError(nex.ResultCodes.Core.InvalidArgument, "unknown ServiceItem request ID")
+		}
+		fmt.Printf("[ServiceItem] GetServiceItemRightResponse peer=%s requestId=%d\n", packet.Sender().Address(), requestID)
+
 		return siReply(packet, callID, service_item.MethodGetServiceItemRightResponse, func(out *nex.ByteStreamOut) {
-			buildRight(packet, ref).WriteTo(out)
+			buildRight(packet, request.referenceID).WriteTo(out)
 		})
 	}
 

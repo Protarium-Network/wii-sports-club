@@ -137,6 +137,16 @@ func CanJoinMatchmakeSession(manager *MatchmakingManager, pid types.PID, matchma
 
 // SendNotificationEvent sends a notification event to the specified targets
 func SendNotificationEvent(endpoint *nex.PRUDPEndPoint, event notifications_types.NotificationEvent, targets []uint64) {
+	for _, pid := range targets {
+		target := endpoint.FindConnectionByPID(pid)
+		if target != nil {
+			SendNotificationToConnection(endpoint, event, target)
+		}
+	}
+}
+
+// SendNotificationToConnection targets the session that initiated an operation.
+func SendNotificationToConnection(endpoint *nex.PRUDPEndPoint, event notifications_types.NotificationEvent, target *nex.PRUDPConnection) {
 	server := endpoint.Server
 	stream := nex.NewByteStreamOut(endpoint.LibraryVersions(), endpoint.ByteStreamSettings())
 
@@ -150,35 +160,26 @@ func SendNotificationEvent(endpoint *nex.PRUDPEndPoint, event notifications_type
 
 	rmcRequestBytes := rmcRequest.Bytes()
 
-	for _, pid := range targets {
-		target := endpoint.FindConnectionByPID(pid)
-		if target == nil {
-			fmt.Printf("[NOTIFICATION] ÉCHEC cible PID=%d non connectée (type=0x%X, param1=%d, param2=%d)\n",
-				pid, uint32(event.Type), uint32(event.Param1), uint32(event.Param2))
-			continue
-		}
+	var messagePacket nex.PRUDPPacketInterface
 
-		var messagePacket nex.PRUDPPacketInterface
-
-		if target.DefaultPRUDPVersion == 0 {
-			messagePacket, _ = nex.NewPRUDPPacketV0(server, target, nil)
-		} else {
-			messagePacket, _ = nex.NewPRUDPPacketV1(server, target, nil)
-		}
-
-		messagePacket.SetType(constants.DataPacket)
-		messagePacket.AddFlag(constants.PacketFlagNeedsAck)
-		messagePacket.AddFlag(constants.PacketFlagReliable)
-		messagePacket.SetSourceVirtualPortStreamType(target.StreamType)
-		messagePacket.SetSourceVirtualPortStreamID(endpoint.StreamID)
-		messagePacket.SetDestinationVirtualPortStreamType(target.StreamType)
-		messagePacket.SetDestinationVirtualPortStreamID(target.StreamID)
-		messagePacket.SetPayload(rmcRequestBytes)
-
-		fmt.Printf("[NOTIFICATION] Envoi cible PID=%d CID=%d stream=%d PRUDP=v%d type=0x%X param1=%d param2=%d param3=%d callID=%d bytes=%d\n",
-			pid, target.ID, target.StreamID, target.DefaultPRUDPVersion,
-			uint32(event.Type), uint32(event.Param1), uint32(event.Param2), uint32(event.Param3),
-			rmcRequest.CallID, len(rmcRequestBytes))
-		server.Send(messagePacket)
+	if target.DefaultPRUDPVersion == 0 {
+		messagePacket, _ = nex.NewPRUDPPacketV0(server, target, nil)
+	} else {
+		messagePacket, _ = nex.NewPRUDPPacketV1(server, target, nil)
 	}
+
+	messagePacket.SetType(constants.DataPacket)
+	messagePacket.AddFlag(constants.PacketFlagNeedsAck)
+	messagePacket.AddFlag(constants.PacketFlagReliable)
+	messagePacket.SetSourceVirtualPortStreamType(target.StreamType)
+	messagePacket.SetSourceVirtualPortStreamID(endpoint.StreamID)
+	messagePacket.SetDestinationVirtualPortStreamType(target.StreamType)
+	messagePacket.SetDestinationVirtualPortStreamID(target.StreamID)
+	messagePacket.SetPayload(rmcRequestBytes)
+
+	fmt.Printf("[NOTIFICATION] Envoi cible PID=%d CID=%d stream=%d PRUDP=v%d type=0x%X param1=%d param2=%d param3=%d callID=%d bytes=%d\n",
+		target.PID(), target.ID, target.StreamID, target.DefaultPRUDPVersion,
+		uint32(event.Type), uint32(event.Param1), uint32(event.Param2), uint32(event.Param3),
+		rmcRequest.CallID, len(rmcRequestBytes))
+	server.Send(messagePacket)
 }

@@ -15,6 +15,7 @@ type CommonProtocol struct {
 	SpecialProtocols           []types.UInt8
 	StationURLSpecialProtocols types.StationURL
 	BuildName                  types.String
+	IncludeLoginServerTime     bool
 	allowInsecureLoginMethod   bool
 	SessionKeyLength           int // TODO - Use server SessionKeyLength?
 	SecureServerAccount        *nex.Account
